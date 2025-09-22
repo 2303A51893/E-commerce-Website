@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>E-Commerce Demo (Observer, Strategy, Command)</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    body { font-family: Arial, sans-serif; margin: 20px; }
+    .container { display: grid; grid-template-columns: 1fr 400px; gap: 20px; }
+    .card { border: 1px solid #ddd; border-radius: 8px; padding: 12px; }
+    h1 { font-size: 20px; margin-bottom: 12px; }
+    button { padding: 6px 10px; border-radius: 5px; border: 1px solid #aaa; cursor: pointer; }
+    button.primary { background: #0078d7; color: white; border: none; }
+    .product { display:flex; justify-content:space-between; align-items:center; margin:8px 0; }
+    .small { font-size: 13px; color:#555; }
+    .cart-list { list-style:none; padding:0; margin:0; }
+    .cart-list li { display:flex; justify-content:space-between; border-bottom:1px dashed #eee; padding:5px 0; }
+    select, input { padding:5px; border:1px solid #ccc; border-radius:5px; }
+    .log { max-height:120px; overflow:auto; font-size:13px; background:#fafafa; padding:8px; border:1px solid #eee; }
+  </style>
+</head>
+<body>
+  <h1 style="font-family: 'Trebuchet MS', 'Lucida Sans Unicode', 'Lucida Grande', 'Lucida Sans', Arial, sans-serif; 
+           font-size: 28px; 
+           font-weight: bold; 
+           color: #2c3e50; 
+           text-align: center; 
+           letter-spacing: 1px;">
+  Mini E-Commerce Website — Observer, Strategy, Command
+</h1>
+
+  <div class="container">
+    <!-- Left Side -->
+    <div>
+      <div class="card">
+        <h3>Products</h3>
+        <div id="products"></div>
+        <button id="simulateDrop">Simulate price drop on first product</button>
+      </div>
+
+      <div class="card" style="margin-top:12px;">
+        <h3>Notifications</h3>
+        <div id="notifications" class="log"></div>
+      </div>
+    </div>
+
+    <!-- Right Side -->
+    <div>
+      <div class="card">
+        <h3>Shopping Cart</h3>
+        <ul id="cartList" class="cart-list"></ul>
+        <p id="cartTotal">Total: ₹0</p>
+        <button id="undoBtn">Undo</button>
+        <button id="redoBtn">Redo</button><br><br>
+        <input id="couponInput" placeholder="Enter coupon (SAVE10 / HALF / 500)" />
+        <button id="applyCouponBtn">Apply Coupon</button>
+
+        <hr>
+        <h4>Payment</h4>
+        <select id="paymentSelect">
+          <option value="card">Card</option>
+          <option value="upi">UPI</option>
+          <option value="wallet">Wallet</option>
+        </select>
+        <button class="primary" id="checkoutBtn">Checkout</button>
+        <p id="checkoutResult"></p>
+      </div>
+
+      <div class="card" style="margin-top:12px;">
+        <h3>Pattern Explainers</h3>
+        <p class="small">Observer → Subscribe to products & get notified on price drops.</p>
+        <p class="small">Strategy → Choose payment method dynamically.</p>
+        <p class="small">Command → Add/Remove/Apply Coupon with Undo/Redo.</p>
+      </div>
+    </div>
+  </div>
+
+<script>
+/******************** Observer Pattern ********************/
+class Product {
+  constructor(id, name, price) {
+    this.id = id; 
+    this.name = name; 
+    this.price = price;
+    this.observers = new Set();
+  }
+  subscribe(observer) { this.observers.add(observer); }
+  unsubscribe(observer) { this.observers.delete(observer); }
+  notifyAll(message) {
+    this.observers.forEach(obs => obs.update(this, message));
+  }
+  setPrice(newPrice) {
+    const old = this.price;
+    this.price = newPrice;
+    if (newPrice < old) {
+      this.notifyAll({ old, new: newPrice });
+    }
+  }
+}
+
+class UserObserver {
+  constructor(name, onNotify) { 
+    this.name = name; 
+    this.onNotify = onNotify; 
+  }
+  update(product, msg) {
+    this.onNotify(`${this.name} notified: ${product.name} dropped from ₹${msg.old} to ₹${msg.new}`);
+  }
+}
+
+/******************** Command Pattern ********************/
+class CommandManager {
+  constructor() { this.undoStack=[]; this.redoStack=[]; }
+  execute(cmd) { cmd.execute(); this.undoStack.push(cmd); this.redoStack=[]; }
+  undo() { 
+    const c = this.undoStack.pop(); 
+    if(c) { c.undo(); this.redoStack.push(c); } 
+  }
+  redo() { 
+    const c = this.redoStack.pop(); 
+    if(c) { c.execute(); this.undoStack.push(c); } 
+  }
+}
+
+class AddItemCommand {
+  constructor(cart,item){this.cart=cart;this.item=item;}
+  execute(){this.cart.add(this.item,false);}
+  undo(){this.cart.remove(this.item.id,false);}
+}
+class RemoveItemCommand {
+  constructor(cart,itemId,snapshot){this.cart=cart;this.itemId=itemId;this.snapshot=snapshot;}
+  execute(){this.cart.remove(this.itemId,false);}
+  undo(){if(this.snapshot)this.cart.add(this.snapshot,false);}
+}
+class ApplyCouponCommand {
+  constructor(cart,code,percent=0,flat=0){this.cart=cart;this.code=code;this.percent=percent;this.flat=flat;}
+  execute(){this.cart.applyCoupon(this.code,this.percent,this.flat,false);}
+  undo(){this.cart.removeCoupon(false);}
+}
+
+/******************** Cart ********************/
+class Cart {
+  constructor(renderCb){
+    this.items=[];
+    this.coupon=null;
+    this.percent=0;
+    this.flat=0;
+    this.renderCb=renderCb;
+  }
+  add(item,render=true){
+    const f = this.items.find(i=>i.id===item.id);
+    if(f) f.qty++; 
+    else this.items.push({...item,qty:1});
+    if(render) this.renderCb();
+  }
+  remove(id,render=true){
+    this.items = this.items.filter(i=>i.id!==id);
+    if(render) this.renderCb();
+  }
+  applyCoupon(code,percent,flat,render=true){
+    this.coupon=code;
+    this.percent=percent;
+    this.flat=flat;
+    if(render) this.renderCb();
+  }
+  removeCoupon(render=true){
+    this.coupon=null;
+    this.percent=0;
+    this.flat=0;
+    if(render) this.renderCb();
+  }
+  getTotal(){
+    let sum = this.items.reduce((s,i)=>s+i.price*i.qty,0);
+    if(this.coupon){
+      if(this.percent>0) sum *= (1 - this.percent/100);
+      if(this.flat>0) sum = Math.max(0, sum - this.flat);
+    }
+    return sum;
+  }
+}
+
+/******************** Strategy Pattern ********************/
+class CardPayment{
+  pay(a){ return `Paid ₹${a.toFixed(2)} with Card.`; }
+}
+class UpiPayment{
+  pay(a){ return `Paid ₹${a.toFixed(2)} via UPI user@bank.`; }
+}
+class WalletPayment{
+  pay(a){ return `Paid ₹${a.toFixed(2)} from Wallet.`; }
+}
+const strategies = {
+  card: new CardPayment(),
+  upi: new UpiPayment(),
+  wallet: new WalletPayment()
+};
+
+/******************** App Logic ********************/
+const productsDiv = document.getElementById('products');
+const notifications = document.getElementById('notifications');
+const cartList = document.getElementById('cartList');
+const cartTotal = document.getElementById('cartTotal');
+const checkoutResult = document.getElementById('checkoutResult');
+
+function log(msg){
+  const d = document.createElement('div');
+  d.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+  notifications.prepend(d);
+}
+
+const products = [
+  new Product(1,"Bluetooth Headphones",2399),
+  new Product(2,"Smartphone Case",399),
+  new Product(3,"Coffee Mug",249)
+];
+const alice = new UserObserver("Alice", msg => log(msg));
+products.forEach(p => p.subscribe(alice));
+
+function renderProducts(){
+  productsDiv.innerHTML = "";
+  products.forEach(p => {
+    const div = document.createElement('div'); 
+    div.className = "product";
+    div.innerHTML = `
+      <span>${p.name} — ₹${p.price}</span>
+      <span>
+        <button data-add="${p.id}">Add</button>
+        <button data-sub="${p.id}">Subscribe</button>
+        <button data-unsub="${p.id}">Unsubscribe</button>
+      </span>
+    `;
+    productsDiv.appendChild(div);
+  });
+}
+renderProducts();
+
+const cart = new Cart(renderCart);
+const manager = new CommandManager();
+
+function renderCart(){
+  cartList.innerHTML = "";
+  cart.items.forEach(it => {
+    const li = document.createElement('li');
+    li.innerHTML = `${it.name} x${it.qty} <span>₹${(it.price*it.qty).toFixed(2)} <button data-rem="${it.id}">Remove</button></span>`;
+    cartList.appendChild(li);
+  });
+  cartTotal.textContent = `Total: ₹${cart.getTotal().toFixed(2)} ${cart.coupon ? `(Coupon: ${cart.coupon})` : ""}`;
+}
+
+/* Event Listeners */
+productsDiv.addEventListener('click', e => {
+  if(e.target.dataset.add){
+    const p = products.find(x => x.id == e.target.dataset.add);
+    manager.execute(new AddItemCommand(cart, p));
+    renderCart();
+    log(`Added ${p.name}`);
+  }
+  if(e.target.dataset.sub){
+    products.find(x => x.id == e.target.dataset.sub).subscribe(alice);
+    log("Alice subscribed");
+  }
+  if(e.target.dataset.unsub){
+    products.find(x => x.id == e.target.dataset.unsub).unsubscribe(alice);
+    log("Alice unsubscribed");
+  }
+});
+
+cartList.addEventListener('click', e => {
+  if(e.target.dataset.rem){
+    const id = +e.target.dataset.rem;
+    const snap = cart.items.find(i => i.id === id);
+    manager.execute(new RemoveItemCommand(cart, id, {...snap}));
+    renderCart();
+    log("Removed item");
+  }
+});
+
+document.getElementById('applyCouponBtn').addEventListener('click', () => {
+  const code = document.getElementById('couponInput').value.trim();
+  if(!code){ alert("Enter coupon"); return; }
+  let pct = 0, flat = 0;
+  if(code.toUpperCase() === "SAVE10") pct = 10;
+  else if(code.toUpperCase() === "HALF") pct = 50;
+  else if(code === "500") flat = 500;
+  else { alert("Unknown coupon"); return; }
+  manager.execute(new ApplyCouponCommand(cart, code, pct, flat));
+  renderCart();
+  log(`Coupon ${code} applied`);
+});
+
+document.getElementById('undoBtn').addEventListener('click', () => {
+  manager.undo();
+  renderCart();
+  log("Undo");
+});
+
+document.getElementById('redoBtn').addEventListener('click', () => {
+  manager.redo();
+  renderCart();
+  log("Redo");
+});
+
+document.getElementById('simulateDrop').addEventListener('click', () => {
+  const p = products[0];
+  p.setPrice(p.price - 100);
+  renderProducts();
+  log("Simulated price drop");
+});
+
+document.getElementById('checkoutBtn').addEventListener('click', () => {
+  const total = cart.getTotal();
+  if(total <= 0){ alert("Cart empty"); return; }
+  const method = document.getElementById('paymentSelect').value;
+  const msg = strategies[method].pay(total);
+  checkoutResult.textContent = msg;
+  log(msg);
+});
+</script>
+</body>
+</html>
